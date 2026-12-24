@@ -1,15 +1,9 @@
 QUASAR_ZONE:
   crawling_selectors:
-    item_name_css: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dt > div:nth-child(1) > h1"
-    created_at_css: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dt > div.util-area > p > span"
-    content_css: "textarea"
-    comment_list_css: "#content > div.sub-content-wrap > div.left-con-wrap > div.reply-wrap > div.reply-area > div.reply-list"
-    category_selector: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dt > div.util-area > div > div.ca_name"
-    table_css: "table"
-    shopping_mall_link_selector: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dd > table > tbody > tr:nth-child(1) > td > a"
-    shopping_mall_selector: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dd > table > tbody > tr:nth-child(2) > td"
-    price_selector: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dd > table > tbody > tr:nth-child(3) > td"
-    delivery_selector: "#content > div > div.sub-content-wrap > div.left-con-wrap > div.common-view-wrap.market-info-view-wrap > div > dl > dd > table > tbody > tr:nth-child(4) > td"
+    item_name_css: "meta[property='og:title']"
+    created_at_css: ".v2-view-head__time"
+    content_css: ".view-content"
+    table_css: ".market-info-view-table"
 
 ARCA_LIVE:
   crawling_selectors:

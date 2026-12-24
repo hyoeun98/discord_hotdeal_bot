@@ -298,6 +298,12 @@ class QUASAR_ZONE(PAGES):
         super().__init__()
         self.selectors = SELECTORS[self.site_name]
 
+    def get_bs4_soup(self, link):
+        response = curl_cffi.get(link, impersonate="chrome", timeout=15)
+        if response.status_code != 200:
+            raise ValueError(f"QuasarZone HTTP {response.status_code}")
+        return BeautifulSoup(response.text, "html.parser")
+
     def get_merged_item_link(self, item_link):
         return urljoin(self.site_link, item_link)
     
@@ -322,29 +328,23 @@ class QUASAR_ZONE(PAGES):
     
     def get_item_links(self):
         s_config = self.selectors['get_item_links']
-        try:
-            soup = self.get_bs4_soup(self.site_link)
-            board = soup.select_one(s_config["find_board_selector"])
-            rows = board.select(s_config["find_row_selector"])
+        soup = self.get_bs4_soup(self.site_link)
+        board = soup.select_one(s_config["find_board_selector"])
+        if board is None:
+            title = soup.title.get_text(" ", strip=True)[:100] if soup.title else "(no title)"
+            raise ValueError(f"QuasarZone board container not found: {title}")
 
-        except Exception as e:
-            logger.error(f"{self.site_link} 접속 실패 {str(e)}")
-            return
-        
-        for row in rows:
-            try:
-                item_link = row["href"]
-                item_link = self.get_merged_item_link(item_link)
-                self.item_link_list.append(item_link)
-                comment_count = self.get_comment_count(row)
-                    
-                if self.is_trend_item(comment_count=comment_count):
-                    self.trend_item_link_list.append(item_link)
-                
-            except Exception as e:
-                logger.error(f"fail get item links {item_link} {e}")
-                capture_and_send_error_html(str(soup), self.__class__.__name__)
-                break
+        for row in board.select(s_config["find_row_selector"]):
+            link = row.select_one(s_config["find_link_selector"])
+            if link is None:
+                continue
+            item_link = self.get_merged_item_link(link["href"])
+            self.item_link_list.append(item_link)
+            if self.is_trend_item(comment_count=self.get_comment_count(row)):
+                self.trend_item_link_list.append(item_link)
+
+        if not self.item_link_list:
+            raise ValueError("QuasarZone board contained no hotdeal links")
 
 class ARCA_LIVE(PAGES):
     def __init__(self):

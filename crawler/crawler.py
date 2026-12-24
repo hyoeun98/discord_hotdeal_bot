@@ -1,9 +1,11 @@
 import json
 import asyncio
+import base64
 import aiohttp
 import re
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 import yaml
 from dotenv import load_dotenv
@@ -140,75 +142,96 @@ class QUASAR_ZONE(PAGES):
         self.site_link = QUASAR_ZONE_LINK
         self.site_name = "QUASAR_ZONE"
         self.selectors = SELECTORS[self.site_name]["crawling_selectors"]
-        
+
+    async def get_bs4_soup(self, link):
+        response = await self.curl_session.get(link, impersonate="chrome", timeout=15)
+        if response.status_code in (403, 429):
+            raise ValueError(f"QuasarZone detail HTTP {response.status_code}; stopping batch")
+        if response.status_code != 200:
+            logger.error(f"QuasarZone detail HTTP {response.status_code}: {link}")
+            return None
+        return BeautifulSoup(response.content, "html.parser")
+
+    @staticmethod
+    def parse_created_at(node):
+        raw = node.get("datetime") or node.get("title") or node.get_text(strip=True)
+        kst = timezone(timedelta(hours=9))
+        relative = re.fullmatch(r"(\d+)\s*(초|분|시간|일)\s*전", raw)
+        if relative:
+            amount, unit = relative.groups()
+            unit = {"초": "seconds", "분": "minutes", "시간": "hours", "일": "days"}[unit]
+            return (datetime.now(kst) - timedelta(**{unit: int(amount)})).isoformat(timespec="seconds")
+        if raw in ("방금", "방금 전"):
+            return datetime.now(kst).isoformat(timespec="seconds")
+        parsed = datetime.fromisoformat(raw.replace(".", "-", 2))
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=kst)).isoformat(timespec="seconds")
+
+    @staticmethod
+    def parse_mall_link(href):
+        wrapped = re.fullmatch(r"javascript:goToLink\('([A-Za-z0-9+/=]+)'\);?", href)
+        if wrapped:
+            try:
+                href = base64.b64decode(wrapped[1], validate=True).decode("utf-8")
+            except ValueError:
+                return "err"
+        try:
+            url = urlsplit(href)
+            if url.scheme in ("http", "https") and url.hostname:
+                return href
+        except ValueError:
+            pass
+        return "err"
+
     async def crawling(self, item_link_list):
         async def process_link(item_link):
-            soup = None
-            
-            # ✅ 세마포어 적용: Playwright를 사용하는 작업이 순차적으로 실행되도록 강제
             soup = await self.get_bs4_soup(item_link)
             if not soup:
                 return
-            
             try:
-                # logger.error(soup)
-                (
-                    created_at,
-                    shopping_mall_link,
-                    shopping_mall,
-                    price,
-                    item_name,
-                    delivery,
-                    content,
-                    category,
-                ) = "err", "err", "err", "err", "err", "err", "err", "err"
-                    
-                item_name_element = soup.select_one(self.selectors["item_name_css"])
-                if item_name_element:
-                    item_name_text = item_name_element.get_text(strip=True)
-                    item_name = " ".join(item_name_text.split()[1:]) if item_name_text else "err"
-
-                created_at_element = soup.select_one(self.selectors["created_at_css"])
-                created_at = created_at_element.get_text(strip=True)
-
-                content_element = soup.select_one(self.selectors["content_css"])
-
-                if content_element:
-                    content = re.sub(r"\s+", r" ", content_element.get_text(separator=" ", strip=True))
-                else:
-                    content = "err"
-
-                
-                category_element = soup.select_one(self.selectors["category_selector"])
-                category = category_element.get_text(strip=True)
-
+                title_node = soup.select_one(self.selectors["item_name_css"])
+                time_node = soup.select_one(self.selectors["created_at_css"])
+                title = title_node.get("content", "").strip() if title_node else ""
+                if not title or time_node is None:
+                    raise ValueError("QuasarZone title or timestamp missing")
+                categorized = re.fullmatch(r"\[([^\]]+)\]\s*(.+)", title)
+                category, item_name = categorized.groups() if categorized else ("", title)
                 table = soup.select_one(self.selectors["table_css"])
-                table_info = re.sub(r'\s+', ' ', table.get_text()).strip()
-                shopping_mall_link = re.search(r'커미션을 지급받습니다\.\s+(.+?)\s+판매처', table_info).group(1).strip()
-                shopping_mall = re.search(r'판매처\s+(.+?)\s+가격', table_info).group(1).strip()
-                price = re.search(r'가격\s+(.+?)\s+배송비/직배', table_info).group(1).strip()
-                delivery = re.search(r'배송비/직배\s+(.+)', table_info).group(1).strip()
-                
-            except Exception as e:
-                logger.error(f"❌ {self.site_name} fail: {item_link} - {str(e)}")
-
-            finally:
+                fields = {}
+                mall_link = "err"
+                for row in table.select("tr") if table else ():
+                    cells = row.find_all(["th", "td"], recursive=False)
+                    if len(cells) != 2:
+                        continue
+                    label = cells[0].get_text(" ", strip=True)
+                    fields[label] = " ".join(cells[1].get_text(" ", strip=True).split())
+                    if label.startswith("링크"):
+                        anchor = cells[1].select_one("a[href]")
+                        if anchor:
+                            mall_link = self.parse_mall_link(anchor["href"])
+                content_node = soup.select_one(self.selectors["content_css"])
                 result = {
-                    "created_at": created_at,
+                    "created_at": self.parse_created_at(time_node),
                     "item_link": item_link,
-                    "shopping_mall_link": shopping_mall_link,
-                    "shopping_mall": shopping_mall,
-                    "price": price,
+                    "shopping_mall_link": mall_link,
+                    "shopping_mall": fields.get("판매처") or "err",
+                    "price": fields.get("가격") or "err",
                     "item_name": item_name,
-                    "delivery": delivery,
-                    "content": content,
+                    "delivery": fields.get("배송/직배") or fields.get("배송비/직배") or "err",
+                    "content": " ".join(content_node.get_text(" ", strip=True).split()) if content_node else "err",
                     "category": category,
                 }
+            except (AttributeError, ValueError) as e:
+                logger.error(f"❌ {self.site_name} fail: {item_link} - {e}")
+                return
 
-                logger.info(f"[{datetime.now().strftime('%Y%m%d_%H%M%S')}] {self.site_name}: {result}")
-                await self.pub_item_links(result)
-                
-        await asyncio.gather(*(process_link(link) for link in item_link_list))
+            logger.info(f"[{datetime.now().strftime('%Y%m%d_%H%M%S')}] {self.site_name}: {result}")
+            await self.pub_item_links(result)
+
+        # A burst of simultaneous requests can return pages without the detail markup.
+        for index, link in enumerate(item_link_list):
+            if index:
+                await asyncio.sleep(1)
+            await process_link(link)
 
 class ARCA_LIVE(PAGES):
     # ... (생략: 기존 코드와 동일)

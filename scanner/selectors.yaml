@@ -1,10 +1,10 @@
 QUASAR_ZONE:
   get_item_links:
-    # find_item_css_selector: "#frmSearch > div > div.list-board-wrap > div.market-type-list.market-info-type-list.relative > table > tbody > tr:nth-child({i}) > td:nth-child(2) > div"
-    find_board_selector: ".market-type-list.market-info-type-list.relative"
-    find_row_selector: ".subject-link"
+    find_board_selector: ".v2-list"
+    find_row_selector: ".v2-list-row--hotdeal:not(.v2-partner-row)"
+    find_link_selector: "a.subject-link[href^='/bbs/qb_saleinfo/views/']"
   get_comment_count:
-    comment_count_selector: ".ctn-count"
+    comment_count_selector: ".qc-count-comment"
 ARCA_LIVE:
   get_item_links:
     find_board_selector: ".article-list"
